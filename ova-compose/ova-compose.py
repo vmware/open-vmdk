@@ -1452,6 +1452,17 @@ class OVF(object):
 
 
     @staticmethod
+    def _warn_p7s_content_type(p7s_file, found):
+        # DSP0243 5.6.2.1: the content type must be id-DMTF-ovf-ct-manifest, and
+        # consumers must reject id-data. This is a warning for now, because
+        # existing signing services still produce id-data. It should become an error.
+        print(f"warning: signature file {p7s_file} does not have the content type "
+              f"id-DMTF-ovf-ct-manifest ({OVF_MANIFEST_CONTENT_TYPE}) required by DSP0243 (found: {found}). "
+              f"Consumers that implement DSP0243 3.0 will reject it. "
+              f"With openssl cms -sign, use -econtent_type {OVF_MANIFEST_CONTENT_TYPE}.", file=sys.stderr)
+
+
+    @staticmethod
     def _check_p7s(p7s_file):
         # Best effort sanity check, the signature itself is not verified.
         # openssl is not required here, since the signing script may not need it
@@ -1475,13 +1486,11 @@ class OVF(object):
             assert total <= len(data), f"signature file {p7s_file} is truncated"
             assert total == len(data), f"signature file {p7s_file} has {len(data) - total} octets following the CMS structure"
 
-        # DSP0243 5.6.2.1: the content type must be id-DMTF-ovf-ct-manifest, not id-data.
-        # Without openssl this is only checked by looking for the OID.
-        assert OVF_MANIFEST_CONTENT_TYPE_OID in data, \
-            f"signature file {p7s_file} does not have the content type id-DMTF-ovf-ct-manifest ({OVF_MANIFEST_CONTENT_TYPE})"
-
         if shutil.which("openssl") is None:
             print(f"warning: openssl not found, not validating the structure of {p7s_file}", file=sys.stderr)
+            # without openssl, the content type is only checked by looking for the OID
+            if OVF_MANIFEST_CONTENT_TYPE_OID not in data:
+                OVF._warn_p7s_content_type(p7s_file, "unknown")
             return
 
         # the structure must be parseable, the content must be detached,
@@ -1492,9 +1501,8 @@ class OVF(object):
         assert "eContent: <ABSENT>" in process.stdout, f"signature file {p7s_file} must not contain the signed content (detached signature expected)"
         assert "signatureAlgorithm:" in process.stdout, f"signature file {p7s_file} contains no signer"
         m = re.search(r"eContentType: .*\(([0-9.]+)\)", process.stdout)
-        assert m is not None and m.group(1) == OVF_MANIFEST_CONTENT_TYPE, \
-            f"signature file {p7s_file} must have the content type id-DMTF-ovf-ct-manifest ({OVF_MANIFEST_CONTENT_TYPE}), " \
-            f"found {m.group(1) if m else 'none'}. With openssl cms -sign, use -econtent_type {OVF_MANIFEST_CONTENT_TYPE}"
+        if m is None or m.group(1) != OVF_MANIFEST_CONTENT_TYPE:
+            OVF._warn_p7s_content_type(p7s_file, m.group(1) if m else "none")
         # the certificate of every signer must be included (DSP0243 5.6.2.1)
         assert not re.search(r"certificates:\s*<ABSENT>", process.stdout), \
             f"signature file {p7s_file} does not contain the signer certificates"

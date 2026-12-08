@@ -291,7 +291,7 @@ The script runs once, after the manifest has been written. What it has to create
 
 DSP0243 recommends that signer certificates assert the Extended Key Usage `codeSigning` (consumers may require it), that the `.p7s` also contains the intermediate certificates needed to build the certification path, and that the signing key is not used for other purposes.
 
-`ova-compose` checks that the files were created and look like the right format (for `.p7s`: detached, the content type above, signer certificates included, and no data after the CMS structure), but does not verify the signatures.
+`ova-compose` checks that the files were created and look like the right format (for `.p7s`: detached, signer certificates included, and no data after the CMS structure), but does not verify the signatures. A `.p7s` with a content type other than `id-DMTF-ovf-ct-manifest` currently only causes a warning, because existing signing services still produce `id-data`. This will become an error in a future version.
 In an OVA, the signature files are placed right after the manifest.
 
 [ova-compose/sign-p7s.sh](ova-compose/sign-p7s.sh) (installed as `/usr/share/open-vmdk/sign-p7s.sh`) is an example script that uses `openssl cms` with one or more local key files. ML-DSA keys require OpenSSL 3.5 or later:
