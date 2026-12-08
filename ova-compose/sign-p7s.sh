@@ -20,6 +20,8 @@
 # the private key and the certificate. All signers use the same digest.
 # The content type is id-DMTF-ovf-ct-manifest (1.3.6.1.4.1.412.243.1), as
 # required by DMTF DSP0243 5.6.2.1. Consumers reject id-data.
+# DSP0243 recommends signer certificates with the Extended Key Usage
+# codeSigning, and a signing key that is not used for other purposes.
 # ML-DSA keys require OpenSSL 3.5 or later.
 #
 # With -c, also writes a legacy .cert file, signed by the first keyfile. The

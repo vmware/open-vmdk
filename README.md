@@ -289,6 +289,8 @@ The script runs once, after the manifest has been written. What it has to create
   As required by DSP0243, the content type (`eContentType`) must be `id-DMTF-ovf-ct-manifest` (`1.3.6.1.4.1.412.243.1`), not the default `id-data`, and each signer must have the signed attributes `content-type`, `message-digest` and `signing-certificate-v2`. With `openssl cms -sign`, use `-econtent_type 1.3.6.1.4.1.412.243.1 -cades`.
 * `both`: both files. The signer of `{cert_file}` must be one of the signers in `{p7s_file}`.
 
+DSP0243 recommends that signer certificates assert the Extended Key Usage `codeSigning` (consumers may require it), that the `.p7s` also contains the intermediate certificates needed to build the certification path, and that the signing key is not used for other purposes.
+
 `ova-compose` checks that the files were created and look like the right format (for `.p7s`: detached, the content type above, signer certificates included, and no data after the CMS structure), but does not verify the signatures.
 In an OVA, the signature files are placed right after the manifest.
 
@@ -300,8 +302,9 @@ $ ova-compose.py -i minimal.yaml -o minimal.ova --sign-format both \
 
 A `.p7s` file can be verified with:
 ```
-$ openssl cms -verify -binary -inform DER -in minimal.p7s -content minimal.mf -CAfile ca.pem -out /dev/null
+$ openssl cms -verify -binary -inform DER -in minimal.p7s -content minimal.mf -CAfile ca.pem -purpose any -out /dev/null
 ```
+Without `-purpose`, `openssl cms` requires the S/MIME signing purpose and rejects certificates that only assert `codeSigning`. If your OpenSSL version supports it, use `-purpose codesign` instead of `any`.
 
 Example:
 ```
