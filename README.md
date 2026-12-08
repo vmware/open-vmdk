@@ -286,6 +286,7 @@ The command is run by the shell, and the values are quoted for it, so do not put
 The script runs once, after the manifest has been written. What it has to create depends on `--sign-format`:
 * `cert`: the legacy certificate file `{cert_file}` as defined in DMTF DSP0243.
 * `p7s`: a DER encoded, detached CMS SignedData (RFC 5652) over the contents of `{mf_file}`, written to `{p7s_file}`. It may contain one or more signers, for example a classical and a post-quantum signer, and signers may carry RFC 3161 timestamps. The digest algorithm must be `sha256`, `sha384` or `sha512`.
+  As required by DSP0243, the content type (`eContentType`) must be `id-DMTF-ovf-ct-manifest` (`1.3.6.1.4.1.412.243.1`), not the default `id-data`, and each signer must have the signed attributes `content-type`, `message-digest` and `signing-certificate-v2`. With `openssl cms -sign`, use `-econtent_type 1.3.6.1.4.1.412.243.1 -cades`.
 * `both`: both files. The signer of `{cert_file}` must be one of the signers in `{p7s_file}`.
 
 `ova-compose` checks that the files were created and look like the right format, but does not verify the signatures.

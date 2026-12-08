@@ -137,6 +137,9 @@ class TestP7sSigning:
         dump = print_p7s(p7s_file)
         assert "eContent: <ABSENT>" in dump
         assert "id-smime-aa-signingCertificateV2" in dump
+        # DSP0243 5.6.2.1: the content type must be id-DMTF-ovf-ct-manifest, not id-data
+        assert re.search(r"eContentType: .*\(1\.3\.6\.1\.4\.1\.412\.243\.1\)", dump), dump
+        assert "pkcs7-data" not in dump
 
         # the signature file must not be part of the manifest
         with open(mf_file, "rt") as f:
@@ -348,7 +351,7 @@ class TestP7sSigningErrors:
     def test_p7s_with_embedded_content(self):
         # an attached (non detached) signature must be rejected
         script = self.write_script("attached_p7s.sh",
-            f'openssl cms -sign -binary -nosmimecap -nodetach -in "$1" -signer {self.rsa_key} -outform DER -out "$2"\n')
+            f'openssl cms -sign -binary -nosmimecap -nodetach -econtent_type 1.3.6.1.4.1.412.243.1 -in "$1" -signer {self.rsa_key} -outform DER -out "$2"\n')
         process, _ = run_compose(self.work_dir, "err_attached", "ova",
                                  ["--sign-format", "p7s", "--sign-script", f"{script} {{mf_file}} {{p7s_file}}"])
         assert process.returncode != 0
@@ -399,7 +402,8 @@ class TestP7sSigningErrors:
         mf = os.path.join(self.work_dir, "prebuilt.mf")
         with open(mf, "wt") as f:
             f.write("x\n")
-        subprocess.run(["openssl", "cms", "-sign", "-binary", "-nosmimecap", "-in", mf, "-signer", self.rsa_key,
+        subprocess.run(["openssl", "cms", "-sign", "-binary", "-nosmimecap", "-cades",
+                        "-econtent_type", "1.3.6.1.4.1.412.243.1", "-in", mf, "-signer", self.rsa_key,
                         "-outform", "DER", "-out", good], check=True)
         script = f"/bin/cp {good} {{p7s_file}}"
         empty_bin = os.path.join(self.work_dir, "empty-bin")
