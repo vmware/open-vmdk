@@ -20,6 +20,7 @@ import getopt
 import datetime
 import yaml
 import json
+import re
 from lxml import etree as ET
 import hashlib
 import tempfile
@@ -33,6 +34,11 @@ VMDK_CONVERT = "vmdk-convert"
 
 # DER encoding of OID 1.2.840.113549.1.7.2 (id-signedData)
 CMS_SIGNED_DATA_OID = bytes.fromhex("06092a864886f70d010702")
+
+# OID 1.3.6.1.4.1.412.243.1 (id-DMTF-ovf-ct-manifest), the content type of
+# the OVF signature container (DSP0243 5.6.2.1), and its DER encoding
+OVF_MANIFEST_CONTENT_TYPE = "1.3.6.1.4.1.412.243.1"
+OVF_MANIFEST_CONTENT_TYPE_OID = bytes.fromhex("060a2b06010401831c817301")
 
 NS_CIM = "http://schemas.dmtf.org/wbem/wscim/1/common"
 NS_OVF = "http://schemas.dmtf.org/ovf/envelope/1"
@@ -1446,6 +1452,17 @@ class OVF(object):
 
 
     @staticmethod
+    def _warn_p7s_content_type(p7s_file, found):
+        # DSP0243 5.6.2.1: the content type must be id-DMTF-ovf-ct-manifest, and
+        # consumers must reject id-data. This is a warning for now, because
+        # existing signing services still produce id-data. It should become an error.
+        print(f"warning: signature file {p7s_file} does not have the content type "
+              f"id-DMTF-ovf-ct-manifest ({OVF_MANIFEST_CONTENT_TYPE}) required by DSP0243 (found: {found}). "
+              f"Consumers that implement DSP0243 3.0 will reject it. "
+              f"With openssl cms -sign, use -econtent_type {OVF_MANIFEST_CONTENT_TYPE}.", file=sys.stderr)
+
+
+    @staticmethod
     def _check_p7s(p7s_file):
         # Best effort sanity check, the signature itself is not verified.
         # openssl is not required here, since the signing script may not need it
@@ -1455,8 +1472,25 @@ class OVF(object):
         assert data[:1] == b"\x30", f"signature file {p7s_file} is not DER encoded"
         assert CMS_SIGNED_DATA_OID in data[:64], f"signature file {p7s_file} is not a CMS SignedData"
 
+        # DSP0243 5.6.2.1: exactly one ContentInfo, with no octets following it.
+        # openssl ignores trailing data, so check the length of the outer SEQUENCE here.
+        # An indefinite length (BER) cannot be checked this way, and is left to openssl.
+        if len(data) >= 2 and data[1] != 0x80:
+            if data[1] < 0x80:
+                hdr_len, content_len = 2, data[1]
+            else:
+                n = data[1] & 0x7f
+                assert 0 < n <= 8 and len(data) >= 2 + n, f"signature file {p7s_file} has an invalid length encoding"
+                hdr_len, content_len = 2 + n, int.from_bytes(data[2:2 + n], "big")
+            total = hdr_len + content_len
+            assert total <= len(data), f"signature file {p7s_file} is truncated"
+            assert total == len(data), f"signature file {p7s_file} has {len(data) - total} octets following the CMS structure"
+
         if shutil.which("openssl") is None:
             print(f"warning: openssl not found, not validating the structure of {p7s_file}", file=sys.stderr)
+            # without openssl, the content type is only checked by looking for the OID
+            if OVF_MANIFEST_CONTENT_TYPE_OID not in data:
+                OVF._warn_p7s_content_type(p7s_file, "unknown")
             return
 
         # the structure must be parseable, the content must be detached,
@@ -1466,6 +1500,12 @@ class OVF(object):
         assert process.returncode == 0, f"signature file {p7s_file} is not a valid CMS structure: {process.stderr.strip()}"
         assert "eContent: <ABSENT>" in process.stdout, f"signature file {p7s_file} must not contain the signed content (detached signature expected)"
         assert "signatureAlgorithm:" in process.stdout, f"signature file {p7s_file} contains no signer"
+        m = re.search(r"eContentType: .*\(([0-9.]+)\)", process.stdout)
+        if m is None or m.group(1) != OVF_MANIFEST_CONTENT_TYPE:
+            OVF._warn_p7s_content_type(p7s_file, m.group(1) if m else "none")
+        # the certificate of every signer must be included (DSP0243 5.6.2.1)
+        assert not re.search(r"certificates:\s*<ABSENT>", process.stdout), \
+            f"signature file {p7s_file} does not contain the signer certificates"
 
 
     def sign_manifest_external(self, keyfile, script_format, ovf_file=None, mf_file=None, sign_alg="sha512", sign_format="cert", cwd=None):

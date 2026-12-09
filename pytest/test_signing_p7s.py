@@ -137,6 +137,9 @@ class TestP7sSigning:
         dump = print_p7s(p7s_file)
         assert "eContent: <ABSENT>" in dump
         assert "id-smime-aa-signingCertificateV2" in dump
+        # DSP0243 5.6.2.1: the content type must be id-DMTF-ovf-ct-manifest, not id-data
+        assert re.search(r"eContentType: .*\(1\.3\.6\.1\.4\.1\.412\.243\.1\)", dump), dump
+        assert "pkcs7-data" not in dump
 
         # the signature file must not be part of the manifest
         with open(mf_file, "rt") as f:
@@ -348,11 +351,67 @@ class TestP7sSigningErrors:
     def test_p7s_with_embedded_content(self):
         # an attached (non detached) signature must be rejected
         script = self.write_script("attached_p7s.sh",
-            f'openssl cms -sign -binary -nosmimecap -nodetach -in "$1" -signer {self.rsa_key} -outform DER -out "$2"\n')
+            f'openssl cms -sign -binary -nosmimecap -nodetach -econtent_type 1.3.6.1.4.1.412.243.1 -in "$1" -signer {self.rsa_key} -outform DER -out "$2"\n')
         process, _ = run_compose(self.work_dir, "err_attached", "ova",
                                  ["--sign-format", "p7s", "--sign-script", f"{script} {{mf_file}} {{p7s_file}}"])
         assert process.returncode != 0
         assert "detached" in process.stderr
+
+    def test_p7s_id_data_warning(self):
+        # DSP0243 5.6.2.1: the content type must not be id-data.
+        # This is only a warning for now, since signing services still produce id-data.
+        script = self.write_script("id_data_p7s.sh",
+            f'openssl cms -sign -binary -nosmimecap -cades -in "$1" -signer {self.rsa_key} -outform DER -out "$2"\n')
+        process, _ = run_compose(self.work_dir, "warn_id_data", "ova",
+                                 ["--sign-format", "p7s", "--sign-script", f"{script} {{mf_file}} {{p7s_file}}"])
+        assert process.returncode == 0, process.stderr
+        assert "warning:" in process.stderr
+        assert "id-DMTF-ovf-ct-manifest" in process.stderr
+        assert "1.2.840.113549.1.7.1" in process.stderr
+
+    def test_p7s_id_data_warning_without_openssl(self):
+        # without openssl, the content type is checked by looking for the OID
+        bad = os.path.join(self.work_dir, "prebuilt_id_data.p7s")
+        mf = os.path.join(self.work_dir, "prebuilt_id_data.mf")
+        with open(mf, "wt") as f:
+            f.write("x\n")
+        subprocess.run(["openssl", "cms", "-sign", "-binary", "-nosmimecap", "-cades", "-in", mf,
+                        "-signer", self.rsa_key, "-outform", "DER", "-out", bad], check=True)
+        empty_bin = os.path.join(self.work_dir, "empty-bin")
+        os.makedirs(empty_bin, exist_ok=True)
+        args = [sys.executable, OVA_COMPOSE, "-i", IN_YAML, "-o", os.path.join(self.work_dir, "warn_noossl.ovf"),
+                "--vmdk-convert", VMDK_CONVERT, "--sign-format", "p7s", "--sign-script", f"/bin/cp {bad} {{p7s_file}}"]
+        process = subprocess.run(args, cwd=self.work_dir, capture_output=True, text=True,
+                                 env=dict(os.environ, PATH=empty_bin))
+        assert process.returncode == 0, process.stderr
+        assert "id-DMTF-ovf-ct-manifest" in process.stderr
+
+    def test_p7s_good_content_type_no_warning(self):
+        script = f"{SIGN_P7S} -a {{sign_alg}} {{mf_file}} {{p7s_file}} {self.rsa_key}"
+        process, _ = run_compose(self.work_dir, "ok_content_type", "ova",
+                                 ["--sign-format", "p7s", "--sign-script", script])
+        assert process.returncode == 0, process.stderr
+        assert "id-DMTF-ovf-ct-manifest" not in process.stderr
+
+    def test_p7s_trailing_data_rejected(self):
+        # DSP0243 5.6.2.1: no octets following the ContentInfo
+        script = self.write_script("trailing_p7s.sh",
+            f'openssl cms -sign -binary -nosmimecap -cades -econtent_type 1.3.6.1.4.1.412.243.1 '
+            f'-in "$1" -signer {self.rsa_key} -outform DER -out "$2" && printf junk >> "$2"\n')
+        process, _ = run_compose(self.work_dir, "err_trailing", "ova",
+                                 ["--sign-format", "p7s", "--sign-script", f"{script} {{mf_file}} {{p7s_file}}"])
+        assert process.returncode != 0
+        assert "octets following" in process.stderr
+
+    def test_p7s_without_certificates_rejected(self):
+        # DSP0243 5.6.2.1: the certificate of every signer must be included
+        script = self.write_script("nocerts_p7s.sh",
+            f'openssl cms -sign -binary -nosmimecap -cades -nocerts -econtent_type 1.3.6.1.4.1.412.243.1 '
+            f'-in "$1" -signer {self.rsa_key} -outform DER -out "$2"\n')
+        process, _ = run_compose(self.work_dir, "err_nocerts", "ova",
+                                 ["--sign-format", "p7s", "--sign-script", f"{script} {{mf_file}} {{p7s_file}}"])
+        assert process.returncode != 0
+        assert "signer certificates" in process.stderr
 
     def test_cert_signature_failure_is_detected(self):
         # if the digest/sign step for the .cert fails, the script must fail
@@ -399,7 +458,8 @@ class TestP7sSigningErrors:
         mf = os.path.join(self.work_dir, "prebuilt.mf")
         with open(mf, "wt") as f:
             f.write("x\n")
-        subprocess.run(["openssl", "cms", "-sign", "-binary", "-nosmimecap", "-in", mf, "-signer", self.rsa_key,
+        subprocess.run(["openssl", "cms", "-sign", "-binary", "-nosmimecap", "-cades",
+                        "-econtent_type", "1.3.6.1.4.1.412.243.1", "-in", mf, "-signer", self.rsa_key,
                         "-outform", "DER", "-out", good], check=True)
         script = f"/bin/cp {good} {{p7s_file}}"
         empty_bin = os.path.join(self.work_dir, "empty-bin")

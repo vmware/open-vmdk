@@ -18,6 +18,10 @@
 # Creates a detached, DER encoded CMS SignedData (.p7s) over the manifest,
 # with one signer per keyfile. Each keyfile is a PEM file containing both
 # the private key and the certificate. All signers use the same digest.
+# The content type is id-DMTF-ovf-ct-manifest (1.3.6.1.4.1.412.243.1), as
+# required by DMTF DSP0243 5.6.2.1. Consumers reject id-data.
+# DSP0243 recommends signer certificates with the Extended Key Usage
+# codeSigning, and a signing key that is not used for other purposes.
 # ML-DSA keys require OpenSSL 3.5 or later.
 #
 # With -c, also writes a legacy .cert file, signed by the first keyfile. The
@@ -99,7 +103,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# id-DMTF-ovf-ct-manifest, see DSP0243 5.6.2.1
+ovf_manifest_content_type=1.3.6.1.4.1.412.243.1
+
 openssl cms -sign -binary -nosmimecap -cades -md "${sign_alg}" \
+    -econtent_type "${ovf_manifest_content_type}" \
     "${signer_args[@]}" -in "${mf_file}" -outform DER -out "${p7s_tmp}"
 
 if [ -n "${cert_file}" ]; then

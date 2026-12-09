@@ -286,9 +286,12 @@ The command is run by the shell, and the values are quoted for it, so do not put
 The script runs once, after the manifest has been written. What it has to create depends on `--sign-format`:
 * `cert`: the legacy certificate file `{cert_file}` as defined in DMTF DSP0243.
 * `p7s`: a DER encoded, detached CMS SignedData (RFC 5652) over the contents of `{mf_file}`, written to `{p7s_file}`. It may contain one or more signers, for example a classical and a post-quantum signer, and signers may carry RFC 3161 timestamps. The digest algorithm must be `sha256`, `sha384` or `sha512`.
+  As required by DSP0243, the content type (`eContentType`) must be `id-DMTF-ovf-ct-manifest` (`1.3.6.1.4.1.412.243.1`), not the default `id-data`, and each signer must have the signed attributes `content-type`, `message-digest` and `signing-certificate-v2`. With `openssl cms -sign`, use `-econtent_type 1.3.6.1.4.1.412.243.1 -cades`.
 * `both`: both files. The signer of `{cert_file}` must be one of the signers in `{p7s_file}`.
 
-`ova-compose` checks that the files were created and look like the right format, but does not verify the signatures.
+DSP0243 recommends that signer certificates assert the Extended Key Usage `codeSigning` (consumers may require it), that the `.p7s` also contains the intermediate certificates needed to build the certification path, and that the signing key is not used for other purposes.
+
+`ova-compose` checks that the files were created and look like the right format (for `.p7s`: detached, signer certificates included, and no data after the CMS structure), but does not verify the signatures. A `.p7s` with a content type other than `id-DMTF-ovf-ct-manifest` currently only causes a warning, because existing signing services still produce `id-data`. This will become an error in a future version.
 In an OVA, the signature files are placed right after the manifest.
 
 [ova-compose/sign-p7s.sh](ova-compose/sign-p7s.sh) (installed as `/usr/share/open-vmdk/sign-p7s.sh`) is an example script that uses `openssl cms` with one or more local key files. ML-DSA keys require OpenSSL 3.5 or later:
@@ -299,8 +302,9 @@ $ ova-compose.py -i minimal.yaml -o minimal.ova --sign-format both \
 
 A `.p7s` file can be verified with:
 ```
-$ openssl cms -verify -binary -inform DER -in minimal.p7s -content minimal.mf -CAfile ca.pem -out /dev/null
+$ openssl cms -verify -binary -inform DER -in minimal.p7s -content minimal.mf -CAfile ca.pem -purpose any -out /dev/null
 ```
+Without `-purpose`, `openssl cms` requires the S/MIME signing purpose and rejects certificates that only assert `codeSigning`. If your OpenSSL version supports it, use `-purpose codesign` instead of `any`.
 
 Example:
 ```
